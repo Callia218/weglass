@@ -98,6 +98,8 @@ final class AppModel: ObservableObject {
     @Published var systemDescription = ""
     @Published var sandboxReady = false
     @Published var exptDirectories: [String] = []
+    /// 完整扫描确认没有 mmexpt 时，微信的账号缓存目录候选。
+    @Published var candidateDirectories: [String] = []
     @Published var selectedDirectory: String?
 
     // 开关
@@ -277,19 +279,22 @@ final class AppModel: ObservableObject {
 
     /// 定位微信的 mmexpt 实验目录。
     ///
-    /// 只有「容器身份已确认 + 遍历完整」时，没找到才能当成真的没有。
-    /// 旧实现不看扫描是否被预算截断，一律输出「整棵容器树里没有 mmexpt」，
-    /// 还会因为 inode 反查误判而遍历本 App 自己的容器，直接给出假阴性。
+    /// 只有「容器身份已确认 + 遍历完整」时，没找到才能当成真的没有：
+    /// 预算截断还照样输出「没有 mmexpt」会造成假阴性；容器认错时则会去遍历
+    /// 本 App 自己的容器。两者都会让结论完全不可信。
     func locateDirectories() async {
         busy = true
         defer { busy = false }
 
-        let snapshot: (dirs: [String], text: String, complete: Bool, verified: Bool) = await Task.detached {
+        let snapshot: (dirs: [String], candidates: [String], text: String,
+                       complete: Bool, verified: Bool) = await Task.detached {
             let report = WCExptScanRun(WCExptScanOptionsDefault())
-            return (report.directories, report.text, report.complete, report.containerVerified)
+            return (report.directories, report.candidateCacheDirectories,
+                    report.text, report.complete, report.containerVerified)
         }.value
 
         exptDirectories = snapshot.dirs
+        candidateDirectories = snapshot.candidates
         if let current = selectedDirectory, !snapshot.dirs.contains(current) {
             selectedDirectory = snapshot.dirs.first
         } else if selectedDirectory == nil {
@@ -302,14 +307,43 @@ final class AppModel: ObservableObject {
                 lastError = "扫描不完整，不能据此判定“没有 mmexpt”"
             } else if !snapshot.verified {
                 lastError = "没能确认这是微信容器，结论不可信"
+            } else if !snapshot.candidates.isEmpty {
+                lastError = "确实没有 mmexpt：可以在下面选一个账号缓存目录，创建空的 mmexpt"
             } else {
-                lastError = "微信容器里确实没有 mmexpt（已完整遍历）"
+                lastError = "微信容器里确实没有 mmexpt，也没有可用的账号缓存目录"
             }
         } else {
             lastError = nil
             if !snapshot.complete {
                 append("⚠️ 遍历不完整：可能还有其它账号的 mmexpt 没被发现。")
             }
+        }
+    }
+
+    /// 在选定的账号缓存目录下创建空的 mmexpt。
+    ///
+    /// 0 字节缓存文件在本工程里是明确的合法空容器（写入时会补 varint 容器头），
+    /// 所以建完后「开关」页可以直接打开。已有非空文件时数据层会拒绝，不会覆盖。
+    func prepareDirectory(_ parent: String) async {
+        busy = true
+        defer { busy = false }
+
+        let dir = parent + "/mmexpt"
+        let result: (Bool, String) = await Task.detached {
+            let r = WCExptInsert.prepareEmptyDirectory(dir)
+            return (r.ok, r.log)
+        }.value
+
+        appendSection("创建 mmexpt（\(parent)）", result.1)
+        if result.0 {
+            exptDirectories = [dir]
+            selectedDirectory = dir
+            candidateDirectories = []
+            lastError = nil
+            append("已创建空的实验缓存。去「开关」页打开即可（会写入并设为 1）。")
+            await refreshSwitchState()
+        } else {
+            lastError = "创建 mmexpt 失败"
         }
     }
 

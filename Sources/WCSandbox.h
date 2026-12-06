@@ -44,6 +44,10 @@ FOUNDATION_EXPORT WCExptScanOptions WCExptScanOptionsDefault(void);
 /// 里面包含容器身份、两阶段扫描统计、完整性判定和命中列表。
 @interface WCExptScanReport : NSObject
 @property (nonatomic, copy) NSArray<NSString *> *directories;   ///< 命中的 mmexpt 目录（绝对路径）
+/// 完整扫描确认没有 mmexpt 时，微信的账号缓存目录候选
+/// （<容器>/Library/Caches/<32 位十六进制>，按最近修改排序）。
+/// 只有 complete && containerVerified 时才会填，避免拿不完整的结论去建目录。
+@property (nonatomic, copy) NSArray<NSString *> *candidateCacheDirectories;
 @property (nonatomic, copy) NSString *text;                      ///< 完整诊断文本
 @property (nonatomic, assign) BOOL complete;                     ///< 是否没有被预算/超时/深度/权限截断
 @property (nonatomic, assign) BOOL containerVerified;            ///< 容器身份是否被系统元数据确认

@@ -753,6 +753,62 @@ static NSInteger WCRootPriority(NSString *name) {
 
 @end
 
+/// 完整扫描确认没有 mmexpt 时，列出微信的账号缓存目录候选。
+/// 微信为每个登录过的账号建 <容器>/Library/Caches/<32 位十六进制>/，
+/// 当前账号通常是最新修改的那个。
+static NSArray<NSString *> *WCCandidateCacheDirectories(NSString *container, NSMutableString *log) {
+    NSString *caches = [container stringByAppendingPathComponent:@"Library/Caches"];
+    int error = 0;
+    NSArray<NSString *> *children = WCListDirectory(caches, &error);
+    if (!children) {
+        [log appendFormat:@"\n无法列出 Library/Caches（errno=%d %s），没有候选目录。\n",
+         error, strerror(error)];
+        return @[];
+    }
+
+    NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (NSString *name in children) {
+        if (name.length != 32 || !WCHasHexShape(name)) continue;
+        NSString *full = [caches stringByAppendingPathComponent:name];
+        if (!WCIsDirectory(full)) continue;
+        NSDictionary *attributes = [files attributesOfItemAtPath:full error:NULL];
+        NSDate *modified = attributes[NSFileModificationDate] ?: [NSDate distantPast];
+        int inner = 0;
+        NSArray<NSString *> *entries = WCListDirectory(full, &inner);
+        [items addObject:@{
+            @"path": full,
+            @"date": modified,
+            @"count": @(entries.count),
+        }];
+    }
+
+    if (items.count == 0) {
+        [log appendString:@"\n没有任何 32 位十六进制的账号缓存目录；"
+                           @"微信可能还没登录过，或缓存被清理过。\n"];
+        return @[];
+    }
+
+    [items sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"date"] compare:a[@"date"]];
+    }];
+
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"MM-dd HH:mm";
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    [log appendString:@"\n── 没有 mmexpt：可选的账号缓存目录（按最近修改排序）──\n"];
+    for (NSDictionary *item in items) {
+        [paths addObject:item[@"path"]];
+        [log appendFormat:@"  %@  %4lu 项  %@\n",
+         [formatter stringFromDate:item[@"date"]],
+         (unsigned long)[item[@"count"] unsignedIntegerValue],
+         item[@"path"]];
+    }
+    [log appendString:@"  在其中一个下面创建空 mmexpt 即可继续；"
+                       @"通常最近修改的那个就是当前账号。\n"];
+    return paths;
+}
+
 #pragma mark - 扫描入口
 
 @implementation WCExptScanReport
@@ -774,6 +830,7 @@ WCExptScanReport *WCExptScanRun(WCExptScanOptions options) {
 
     WCExptScanReport *report = [WCExptScanReport new];
     report.directories = @[];
+    report.candidateCacheDirectories = @[];
     report.complete = NO;
     report.containerVerified = NO;
 
@@ -911,6 +968,12 @@ WCExptScanReport *WCExptScanRun(WCExptScanOptions options) {
     } else {
         [log appendString:@"没有找到 mmexpt，但本次扫描不完整或容器身份未确认 —— "
                            @"不能据此判定“没有”。\n"];
+    }
+
+    // 只有在“完整 + 身份已确认 + 确实没有”时才给候选目录，
+    // 避免拿一份被截断的结论去微信容器里建目录。
+    if (sorted.count == 0 && report.complete && report.containerVerified) {
+        report.candidateCacheDirectories = WCCandidateCacheDirectories(container, log);
     }
 
     WCReleaseAccess(token);

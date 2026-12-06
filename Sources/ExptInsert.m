@@ -7,6 +7,11 @@
 #import "WCSandbox.h"
 
 #include <stdint.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
 
 NSString *const WCExptInsertKeyFile  = @"exptappkey.cache";
 NSString *const WCExptInsertItemFile = @"exptappitem.cache";
@@ -601,6 +606,116 @@ static NSString *ProbePairs(NSData *data, NSUInteger start, NSUInteger maxPairs)
     [log appendString:@"\n插入完成。\n"
                        @"请确认微信已完全退出（上滑清后台），然后冷启动微信。\n"
                        @"若微信正在运行，它会把内存里的实验表写回磁盘覆盖本次修改。\n"];
+    result.ok = YES;
+    result.keyFile = keyPath;
+    result.itemFile = itemPath;
+    result.log = log;
+    return result;
+}
+
++ (WCExptInsertResult *)prepareEmptyDirectory:(NSString *)dir {
+    WCExptInsertResult *result = [WCExptInsertResult new];
+    NSMutableString *log = [NSMutableString string];
+    result.ok = NO;
+
+    if (dir.length == 0) {
+        result.log = @"目录为空";
+        return result;
+    }
+    if (![dir.lastPathComponent isEqualToString:@"mmexpt"]) {
+        result.log = [NSString stringWithFormat:@"拒绝：目标目录名不是 mmexpt（%@）", dir];
+        return result;
+    }
+
+    NSString *keyPath = [dir stringByAppendingPathComponent:WCExptInsertKeyFile];
+    NSString *itemPath = [dir stringByAppendingPathComponent:WCExptInsertItemFile];
+
+    // 1. 先检查再动手：只要有一个文件不是 0 字节，整体拒绝，不覆盖任何数据。
+    for (NSString *path in @[keyPath, itemPath]) {
+        struct stat st;
+        if (lstat(path.fileSystemRepresentation, &st) != 0) continue;   // 不存在，待会创建
+        if (!S_ISREG(st.st_mode) || st.st_size != 0) {
+            [log appendFormat:@"%@ 已存在且非空，拒绝覆盖。\n", path.lastPathComponent];
+            result.log = log;
+            return result;
+        }
+    }
+
+    // 2. 拿令牌：从父目录逐级向上试（令牌覆盖整棵子树）。
+    NSString *grantedAt = nil;
+    int64_t token = -1;
+    NSString *candidate = dir.stringByDeletingLastPathComponent;
+    for (int i = 0; i < 4 && candidate.length > 1; i++) {
+        int64_t handle = WCGrantAccess(candidate, NULL);
+        if (handle >= 0) { token = handle; grantedAt = candidate; break; }
+        NSString *up = candidate.stringByDeletingLastPathComponent;
+        if ([up isEqualToString:candidate] || [up.lastPathComponent isEqualToString:@"Application"]) break;
+        candidate = up;
+    }
+    [log appendFormat:@"授权：%@\n", grantedAt ?: @"失败（父目录 / Caches / 容器根都签不出令牌）"];
+    if (token < 0) {
+        result.log = log;
+        return result;
+    }
+
+    // 3. 建目录。
+    struct stat dirStat;
+    if (lstat(dir.fileSystemRepresentation, &dirStat) == 0) {
+        if (!S_ISDIR(dirStat.st_mode)) {
+            [log appendFormat:@"%@ 已存在但不是目录，拒绝。\n", dir];
+            WCReleaseAccess(token);
+            result.log = log;
+            return result;
+        }
+        [log appendFormat:@"目录已存在：%@\n", dir];
+    } else if (mkdir(dir.fileSystemRepresentation, 0755) == 0) {
+        [log appendFormat:@"已创建目录：%@\n", dir];
+    } else {
+        [log appendFormat:@"创建目录失败 errno=%d (%s)\n", errno, strerror(errno)];
+        WCReleaseAccess(token);
+        result.log = log;
+        return result;
+    }
+
+    // 4. 建空文件（0 字节 = 合法空容器）。
+    BOOL ok = YES;
+    for (NSString *path in @[keyPath, itemPath]) {
+        struct stat st;
+        if (lstat(path.fileSystemRepresentation, &st) == 0) {
+            [log appendFormat:@"%@ 已存在（0 字节），保留\n", path.lastPathComponent];
+            continue;
+        }
+        int fd = open(path.fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+        if (fd < 0) {
+            [log appendFormat:@"创建 %@ 失败 errno=%d (%s)\n",
+             path.lastPathComponent, errno, strerror(errno)];
+            ok = NO;
+            break;
+        }
+        close(fd);
+        [log appendFormat:@"已创建 %@（0 字节空容器）\n", path.lastPathComponent];
+    }
+
+    // 5. 用正常读取路径回读确认。
+    if (ok) {
+        for (NSString *path in @[keyPath, itemPath]) {
+            NSData *data = [WCExptStore readFile:path diagnostic:nil];
+            if (!data) {
+                [log appendFormat:@"%@ 回读失败\n", path.lastPathComponent];
+                ok = NO;
+            }
+        }
+    }
+
+    WCReleaseAccess(token);
+    if (!ok) {
+        result.log = log;
+        return result;
+    }
+
+    [log appendString:@"\n完成。两个文件都是 0 字节空容器，"
+                       @"去「开关」页打开时会写入并自动补上容器头。\n"
+                       @"微信必须完全退出后再操作，冷启动才会读到。\n"];
     result.ok = YES;
     result.keyFile = keyPath;
     result.itemFile = itemPath;

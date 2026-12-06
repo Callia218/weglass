@@ -158,6 +158,36 @@ private struct DiagnosticView: View {
                             Text("尚未定位。微信需要至少登录过一次。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+
+                            if !model.candidateDirectories.isEmpty {
+                                Divider()
+                                Text("没有 mmexpt：微信还没把实验表落盘。可以在一个账号缓存目录下创建空的 mmexpt —— "
+                                     + "只新建目录和两个 0 字节缓存文件，已有非空文件不会被覆盖。")
+                                    .font(.footnote)
+                                    .foregroundStyle(.orange)
+                                ForEach(model.candidateDirectories.prefix(3), id: \.self) { parent in
+                                    Button {
+                                        Task { await model.prepareDirectory(parent) }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(parent.split(separator: "/").suffix(2).joined(separator: "/"))
+                                                .font(.system(.footnote, design: .monospaced))
+                                            Text(parent)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(model.busy)
+                                    .accessibilityLabel("在 \(parent) 下创建 mmexpt")
+                                }
+                                Text("通常最近修改的那个就是当前账号；选错了不会损坏数据，但微信读不到，换一个再试。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         } else {
                             Picker("账号目录", selection: $model.selectedDirectory) {
                                 ForEach(model.exptDirectories, id: \.self) { dir in

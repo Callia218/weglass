@@ -109,6 +109,14 @@ NS_ASSUME_NONNULL_BEGIN
                             value:(NSString *)value
                        inDirectory:(NSString *)dir;
 
+/// 为「微信还没落盘实验表、mmexpt 根本不存在」的情况做准备：
+/// 创建 mmexpt 目录，并放两个 0 字节的缓存文件。
+///
+/// 0 字节在本工程里是明确的合法空容器（ParseContainer 对 len == 0 直接放行，
+/// 并在写出时补一个 varint 容器头），所以之后「开」可以直接往里面写。
+/// 目录名必须是 mmexpt；已存在的文件只要有非 0 字节就整体拒绝，不覆盖任何数据。
++ (WCExptInsertResult *)prepareEmptyDirectory:(NSString *)dir;
+
 #pragma mark - 开关（写入 / 还原）
 
 /// 读取某个 key 的当前状态（是否存在、exptId、原始 item 字节、当前值）。

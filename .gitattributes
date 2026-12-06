@@ -1,0 +1,13 @@
+# 统一用 LF。Windows 上 clone / checkout 时不要转成 CRLF，
+# 否则 Mac 上编译虽然能过，但 diff 会全红。
+* text=auto eol=lf
+
+*.m text eol=lf
+*.h text eol=lf
+*.swift text eol=lf
+*.yml text eol=lf
+*.plist text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+
+*.entitlements text eol=lf

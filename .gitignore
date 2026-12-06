@@ -1,0 +1,19 @@
+# Xcode 生成物
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# XcodeGen 从 project.yml 生成，不入库（clone 后执行 xcodegen generate 即可）
+WeGlass.xcodeproj/
+
+# 打包 / 签名产物
+*.ipa
+*.dylib
+*.deb
+*.mobileprovision
+
+# Python
+__pycache__/
+*.pyc
